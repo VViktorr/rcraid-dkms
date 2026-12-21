@@ -4,7 +4,7 @@ set -eu
 [ "$#" -eq 3 ] || { echo "Usage: sh build-9.3.3.sh SRC KERNEL_BUILD NEW_OUTPUT_DIR" >&2; exit 2; }
 src=$(realpath "$1")
 kernel=$(realpath "$2")
-test -s "$kernel/Module.symvers"
+if [ "${PREPARE_ONLY:-0}" != 1 ]; then test -s "$kernel/Module.symvers"; fi
 mkdir -- "$3"
 out=$(realpath "$3")
 cp -R "$src/." "$out/"
@@ -18,5 +18,6 @@ HASH
 sed -i 's/^EXTRA_CFLAGS/ccflags-y/' Makefile
 sed -i 's/struct block_device \*bdev/struct gendisk *bdev/g;s/from_timer(/timer_container_of(/g;s/del_timer_sync(/timer_delete_sync(/g' rc_init.c rc_msg.c
 ln -s rcblob_v2.x86_64 rcblob.x86_64.o
+[ "${PREPARE_ONLY:-0}" != 1 ] || exit 0
 make -C "$kernel" M="$out" modules
 readelf -p .modinfo rcraid.ko | grep -i 'pci:v00001022d000043BD'
