@@ -1,3 +1,37 @@
+# Experimental Linux 7.4 port for CB1 and Hades
+
+**Build tests only. Do not load these test modules on a live array.** The 8.1 source in src targets Linux 7.4. Legacy install instructions and the upstream CI matrix below are historical. Neither DKMS installation nor older kernel compatibility has been tested.
+
+## Compile for a matching x86-64 kernel build
+
+Use a clean checkout and a fully built kernel tree with its own Module.symvers. Run as an unprivileged user. These commands do not install or load a module.
+
+    make -C "$KERNEL_BUILD" M="$PWD/src" modules
+    readelf -p .modinfo src/rcraid.ko
+
+For the separate 9.3.3.302 experiment, supply a clean, trusted, locally extracted src folder from the RPM referenced by [DesktopECHO](https://github.com/DesktopECHO/rcraid-nvme/tree/7ef6506b1dc6427ea9a1eabff5c83dd84e10c3fc). The helper works on a new copy, selects the included v2 object, patches the C interface and checks the PCI alias. It does not patch binary code. The hashes identify the tested inputs. They do not authenticate the distribution.
+
+    sh build-9.3.3.sh "$SRC_933" "$KERNEL_BUILD" "$PWD/out-933"
+
+## Local build results
+
+GCC 14.2, x86-64. Generic configurations from CB1 eaa879da1b66 (7.4-rc4) and Hades 221ceeda886a (7.4-rc7).
+
+| Source | CB1 configuration | Hades configuration | objtool warnings per build |
+| --- | --- | --- | --- |
+| 8.1 upstream 6f64c83 | compile error | compile error | n/a |
+| 8.1 port in src | linked | linked | 4029 |
+| 9.3.3.302 adjusted, v1 | linked | linked | 4169 |
+| 9.3.3.302 adjusted, v2 | linked | linked | 0 |
+
+All linked variants advertise PCI 1022:43BD. The older objects produced warnings including indirect branches and naked returns. Do not suppress these warnings or infer hardware compatibility from the PCI alias.
+
+These are partial Kbuild tests using Ubuntu Mainline header trees for the corresponding release candidates with the project configs applied via olddefconfig and syncconfig. Bounds and HZ constants were regenerated. Ubuntu Module.symvers lacked three exports. KBUILD_EXTRA_SYMBOLS supplied them from modpost on kernel/softirq.c and kernel/trace/trace_preemptirq.c compiled from the matching upstream tags. No unresolved-symbol warnings were downgraded. The resulting vermagic still identifies Ubuntu. The full distribution patches, generated files and final symbol maps must be verified by a native image build.
+
+No hardware I/O, RAID assembly, suspend/resume, error recovery, Secure Boot signing or module loading was tested. No new vendor binaries are distributed here. Review upstream licensing before redistribution.
+
+---
+
 # rcraid-dkms
 AMD RAIDXpert driver as DKMS package
 

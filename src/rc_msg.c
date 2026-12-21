@@ -81,7 +81,7 @@ static struct rc_interface_s *rc_interface_header = &RC_OurInterfaceStruct;
 
 int rc_srb_seq_num = 0;
 
-static void rc_sysrq_intr (int key
+static void rc_sysrq_intr (u8 key
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,19)
 			   ,struct pt_regs *pt_regs
 #endif
@@ -90,7 +90,7 @@ static void rc_sysrq_intr (int key
 #endif
 			   );
 
-static void rc_sysrq_state (int key
+static void rc_sysrq_state (u8 key
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,19)
 			    ,struct pt_regs *pt_regs
 #endif
@@ -354,7 +354,7 @@ void rc_msg_suspend(rc_softstate_t *state, rc_adapter_t* adapter)
 	{
     	rc_printk(RC_INFO2, "rc_msg_shutdown: stop OSIC timer\n");
 		state->state &= ~ENABLE_TIMER;
-		del_timer_sync(&state->timer);
+		timer_delete_sync(&state->timer);
 	}
     rc_printk(RC_ALERT, "rc_msg_suspend: pausing for 1/4 second\n");
     rc_msg_timeout(HZ>>2);
@@ -447,7 +447,7 @@ rc_msg_shutdown( rc_softstate_t *statep)
 
 	rc_printk(RC_INFO2, "rc_msg_shutdown: stop OSIC timer\n");
 	statep->state &= ~ENABLE_TIMER;
-	del_timer_sync(&statep->timer);
+	timer_delete_sync(&statep->timer);
 	rc_printk(RC_DEBUG, "rc_msg_shutdown: pausing for 1/4 second\n");
 	rc_msg_timeout(HZ>>2);
 
@@ -1116,9 +1116,9 @@ rc_msg_init(rc_softstate_t *state)
 		if (adapter == (rc_adapter_t *)0) {
 			rc_printk(RC_ERROR, "rc_msg_init null adapter\n");
 		}
-		addr = pci_alloc_consistent(adapter->pdev,
+		addr = dma_alloc_coherent(&adapter->pdev->dev,
 					    state->memsize_per_controller,
-					    &adapter->private_mem.dma_address);
+					    &adapter->private_mem.dma_address, GFP_ATOMIC);
 
 		if (addr == (void *)0) {
 			rc_printk(RC_ERROR,"rc_msg_init: can not alloc %d bytes of per "
@@ -1295,7 +1295,7 @@ rc_msg_timer(struct timer_list * t)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4,15,0)
 	state = (rc_softstate_t *)data;
 #else
-	state = from_timer(state, t, timer);
+	state = timer_container_of(state, t, timer);
 #endif
 
 	if ((state->state & ENABLE_TIMER) == 0)
@@ -1426,7 +1426,7 @@ rc_msg_send_srb(struct scsi_cmnd * scp)
 		rc_printk(RC_ERROR, "rc_msg_send_srb:  scatter-gather list too large "
 			  "(%d)\n", scsi_sg_count(scp));
  		scp->result = DID_NO_CONNECT << 16;
- 		scp->scsi_done(scp);
+		scsi_done(scp);
 		return 0;
 	}
 
@@ -1478,7 +1478,7 @@ rc_msg_send_srb(struct scsi_cmnd * scp)
 	/* the scsi_cmnd pointer points at our srb, at least until the command is
 	 * aborted
 	 */
-	scp->SCp.ptr = (void *)srb;
+	rc_cmd_priv(scp)->srb = srb;
 
 	rc_msg_build_sg(srb);
 
@@ -1868,7 +1868,7 @@ rc_msg_srb_complete(struct rc_srb_s *srb)
 		return;
 	}
 
-	scp->SCp.ptr = NULL;
+	rc_cmd_priv(scp)->srb = NULL;
 
 	if (srb->status == RC_SRB_STATUS_SUCCESS) {
 		 //rc_printk(RC_DEBUG2, "%s: seq_num %d SUCCESS\n", __FUNCTION__,
@@ -1876,7 +1876,7 @@ rc_msg_srb_complete(struct rc_srb_s *srb)
 		scp->result = DID_OK << 16 | COMMAND_COMPLETE << 8 | GOOD;
 
 		GET_IO_REQUEST_LOCK_IRQSAVE(irql);
-		scp->scsi_done(scp);
+		scsi_done(scp);
 		PUT_IO_REQUEST_LOCK_IRQRESTORE(irql);
 		srb->seq_num = -1;
 		kfree(srb);
@@ -1895,7 +1895,7 @@ rc_msg_srb_complete(struct rc_srb_s *srb)
 			  srb->seq_num);
 		scp->result = DID_BAD_TARGET << 16;
 		GET_IO_REQUEST_LOCK_IRQSAVE(irql);
-		scp->scsi_done(scp);
+		scsi_done(scp);
 		PUT_IO_REQUEST_LOCK_IRQRESTORE(irql);
 		srb->seq_num = -1;
 		kfree(srb);
@@ -1932,7 +1932,7 @@ rc_msg_srb_complete(struct rc_srb_s *srb)
 	}
 
 	GET_IO_REQUEST_LOCK_IRQSAVE(irql);
-	scp->scsi_done (scp);
+	scsi_done (scp);
 	PUT_IO_REQUEST_LOCK_IRQRESTORE(irql);
 	srb->seq_num = -1;
 	kfree(srb);
@@ -2192,7 +2192,7 @@ rc_msg_get_dma_memory(alloc_dma_address_t *dma_address)
     dmaHandle = (dma_addr_t*) &dma_address->dmaHandle;
 
 
-    dma_address->cpu_addr = pci_alloc_consistent(adapter->pdev,dma_address->bytes, dmaHandle );
+    dma_address->cpu_addr = dma_alloc_coherent(&adapter->pdev->dev,dma_address->bytes, dmaHandle, GFP_ATOMIC);
 
     if (dma_address->cpu_addr)
     {
@@ -2203,7 +2203,7 @@ rc_msg_get_dma_memory(alloc_dma_address_t *dma_address)
 void
 rc_msg_free_dma_memory(rc_adapter_t	*adapter, void *cpu_addr, dma_addr_t dmaHandle, rc_uint32_t bytes)
 {
-    pci_free_consistent(adapter->pdev, bytes, cpu_addr, dmaHandle);
+    dma_free_coherent(&adapter->pdev->dev, bytes, cpu_addr, dmaHandle);
 }
 
 void
@@ -2292,7 +2292,7 @@ rc_msg_map_mem(struct map_memory_s *map)
 			if (len < len_mapped)
 				len_mapped = len;
 
-			map->physical_address = dma_map_page(&adapter->pdev->dev, page, offset, len_mapped, PCI_DMA_BIDIRECTIONAL);
+			map->physical_address = dma_map_page(&adapter->pdev->dev, page, offset, len_mapped, DMA_BIDIRECTIONAL);
             if (dma_mapping_error(&adapter->pdev->dev, map->physical_address))
             {
                 map->number_bytes = 0;
@@ -2303,7 +2303,7 @@ rc_msg_map_mem(struct map_memory_s *map)
     } else if ((map->memory_id & MEM_TYPE) == RC_MEM_DMA) {
         vaddr = (void *)(rc_uint_ptr_t)map->address;
 
-        map->physical_address = dma_map_single(&adapter->pdev->dev, vaddr, map->number_bytes, PCI_DMA_BIDIRECTIONAL);
+        map->physical_address = dma_map_single(&adapter->pdev->dev, vaddr, map->number_bytes, DMA_BIDIRECTIONAL);
         if (dma_mapping_error(&adapter->pdev->dev, map->physical_address))
         {
             map->number_bytes = 0;
@@ -2394,7 +2394,7 @@ rc_msg_timeout_done(struct timer_list * t)
 	state = (rc_softstate_t *)data;
 	init_timer(&state->msg_timeout);
 #else
-	state = from_timer(state, t, msg_timeout);
+	state = timer_container_of(state, t, msg_timeout);
 	timer_setup(&state->msg_timeout, rc_msg_timeout_done, 0);
 #endif
 	up(&state->msg_timeout_sema);
@@ -2429,7 +2429,7 @@ rc_msg_access_ok(rc_access_ok_t accessOk)
 {
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
-    accessOk.returnStatus = access_ok( accessOk.access_location, accessOk.access_size);
+    accessOk.returnStatus = access_ok((void __user *)(unsigned long)accessOk.access_location, accessOk.access_size);
 #else
     accessOk.returnStatus = access_ok( VERIFY_WRITE , accessOk.access_location, accessOk.access_size);
 #endif /* LINUX_VERSION_CODE */
@@ -2558,7 +2558,7 @@ rc_msg_stats(char *buf, int buf_size)
 	return(cnt);
 }
 
-static void rc_sysrq_intr (int key
+static void rc_sysrq_intr (u8 key
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,19)
 			   ,struct pt_regs *pt_regs
 #endif
@@ -2582,7 +2582,7 @@ static void rc_sysrq_intr (int key
 	rc_printk(RC_ALERT, "scheduling tasklet interrupt\n");
 }
 
-static void rc_sysrq_state (int key
+static void rc_sysrq_state (u8 key
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,19)
 			    ,struct pt_regs *pt_regs
 #endif

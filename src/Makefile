@@ -22,14 +22,14 @@ RC_DATE=$(shell /bin/date)
 RC_BUILD_DATE=$(shell /bin/date +'%b %d %Y')
 PLATFORM=$(shell uname -m)
 
-EXTRA_CFLAGS += -D__LINUX__
-EXTRA_CFLAGS += -DRC_AHCI_SUPPORT -DRC_AMD_AHCI -DRC_AHCI_AUTOSENSE
-EXTRA_CFLAGS += -DRC_RAW_SPTD
-EXTRA_CFLAGS += -DRC_RAW_PASSTHROUGH
-EXTRA_CFLAGS += -DRC_LSI1068
-EXTRA_CFLAGS += -DRC_MPT2
-EXTRA_CFLAGS += -DRC_DETECT_AND_BLOCK_PROMISE_RAID
-EXTRA_CFLAGS += -DRC_DRIVER_BUILD_DATE='"${RC_BUILD_DATE}"'
+ccflags-y += -D__LINUX__
+ccflags-y += -DRC_AHCI_SUPPORT -DRC_AMD_AHCI -DRC_AHCI_AUTOSENSE
+ccflags-y += -DRC_RAW_SPTD
+ccflags-y += -DRC_RAW_PASSTHROUGH
+ccflags-y += -DRC_LSI1068
+ccflags-y += -DRC_MPT2
+ccflags-y += -DRC_DETECT_AND_BLOCK_PROMISE_RAID
+ccflags-y += -DRC_DRIVER_BUILD_DATE='"${RC_BUILD_DATE}"'
 
 # Build against an installed kernel object tree.
 # Either set the kernel version here or pass in the version.
@@ -48,7 +48,7 @@ endif
 
 ifdef KBUILD_SRC
 	ifneq ($(shell grep --quiet "irq_handler_t" $(srctree)/include/linux/interrupt.h && echo yes), yes)
-		EXTRA_CFLAGS += -DNO_IRQ_HANDLER_T
+		ccflags-y += -DNO_IRQ_HANDLER_T
 	endif
 endif
 

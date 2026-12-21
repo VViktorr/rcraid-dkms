@@ -178,14 +178,14 @@ void        rc_timeout_done(unsigned long data);
 #else
 void        rc_timeout_done(struct timer_list * t);
 #endif
-static int  rc_slave_cfg(struct scsi_device *sdev);
-int         rc_bios_params(struct scsi_device *sdev, struct block_device *bdev,
+static int  rc_slave_cfg(struct scsi_device *sdev, struct queue_limits *lim);
+int         rc_bios_params(struct scsi_device *sdev, struct gendisk *disk,
 			   sector_t capacity, int geom[]);
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,36)
 int         rc_queue_cmd(struct scsi_cmnd * scp, void (*CompletionRoutine) (struct scsi_cmnd *));
 #else
-int         rc_queue_cmd_lck(struct scsi_cmnd * scp, void (*CompletionRoutine) (struct scsi_cmnd *));
+static enum scsi_qc_status rc_queue_cmd_lck(struct scsi_cmnd *scp);
 #endif
 
 #ifdef RC_AHCI_SUPPORT
@@ -334,7 +334,7 @@ static Scsi_Host_Template driver_template = {
 	.module =                  THIS_MODULE,
 	.name =                    RC_DRIVER_NAME,
 	.proc_name =               RC_DRIVER_NAME,
-	.proc_dir =                NULL,
+	.cmd_size = sizeof(struct rc_cmd_priv),
 	.info =                    rc_info,
 	.ioctl =                   rc_ioctl,
 	.queuecommand =            rc_queue_cmd,
@@ -353,7 +353,7 @@ static Scsi_Host_Template driver_template = {
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 	.use_clustering =          ENABLE_CLUSTERING,
 #endif
-	.slave_configure =         rc_slave_cfg,
+	.sdev_configure =         rc_slave_cfg,
 };
 
 /*
@@ -525,12 +525,12 @@ rc_init_adapter(struct pci_dev *dev, const struct pci_device_id *id)
 	/*
 	 * set dma_mask to 64 bit capabilities but if that fails, try 32 bit
 	 */
-	if (!pci_set_dma_mask(dev, DMA_BIT_MASK(64)) &&
-	    !pci_set_consistent_dma_mask(dev, DMA_BIT_MASK(64))) {
+	if (!dma_set_mask(&dev->dev, DMA_BIT_MASK(64)) &&
+	    !dma_set_coherent_mask(&dev->dev, DMA_BIT_MASK(64))) {
 		rc_printk(RC_NOTE, RC_DRIVER_NAME ": %s 64 bit DMA enabled\n",
 			  __FUNCTION__);
-	} else if (!pci_set_dma_mask(dev, DMA_BIT_MASK(32)) &&
-		   !pci_set_consistent_dma_mask(dev, DMA_BIT_MASK(32))) {
+	} else if (!dma_set_mask(&dev->dev, DMA_BIT_MASK(32)) &&
+		   !dma_set_coherent_mask(&dev->dev, DMA_BIT_MASK(32))) {
 		rc_printk(RC_NOTE, RC_DRIVER_NAME ": %s 64 bit DMA disabled\n",
 			  __FUNCTION__);
 	} else {
@@ -768,8 +768,6 @@ rc_init_host(struct pci_dev *pdev)
 	host_ptr->unique_id = 0;
 	host_ptr->this_id = -1;  /* SCSI Id for the adapter itself */
 
-	driver_template.present = 1;    /* one virtual adapter */
-
 	error = scsi_add_host(host_ptr, &pdev->dev);
 
 	if (error) {
@@ -905,7 +903,7 @@ rc_shutdown_adapter(rc_adapter_t *adapter)
 	rc_printk(RC_DEBUG, "%s: free private_mem 0x%p\n",
 		  __FUNCTION__, adapter->private_mem.vaddr);
 	if (adapter->private_mem.vaddr)  {
-		pci_free_consistent(adapter->pdev,
+		dma_free_coherent(&adapter->pdev->dev,
 				    rc_state.memsize_per_controller,
 				    adapter->private_mem.vaddr,
 				    adapter->private_mem.dma_address);
@@ -1390,16 +1388,16 @@ int rc_mpt2_shutdown(rc_adapter_t *adapter)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,36)
 int rc_queue_cmd (struct scsi_cmnd * scp, void (*CompletionRoutine) (struct scsi_cmnd *))
 #else
-int rc_queue_cmd_lck (struct scsi_cmnd * scp, void (*CompletionRoutine) (struct scsi_cmnd *))
+static enum scsi_qc_status rc_queue_cmd_lck(struct scsi_cmnd *scp)
 #endif
 
 {
-	scp->scsi_done = CompletionRoutine;
+	rc_cmd_priv(scp)->srb = NULL;
 	//#define FAIL_ALL_IO 0
 
 #ifdef FAIL_ALL_IO
 	scp->result = DID_NO_CONNECT << 16;
-	scp->scsi_done(scp);
+	scsi_done(scp);
 	return 0;
 #endif
 
@@ -1430,13 +1428,13 @@ rc_eh_abort_cmd (struct scsi_cmnd * scp)
 		  scp, scp->device->channel, scp->device->id);
 	// rc_config_debug = 1;
 
-	srb = (rc_srb_t *)scp->SCp.ptr;
+	srb = rc_cmd_priv(scp)->srb;
 	if (srb != NULL) {
 		rc_printk(RC_DEBUG, "\tsrb: 0x%p seq_num %d function %x status %x "
 			  "flags %x b/t/l %d/%d/%d\n", srb, srb->seq_num, srb->function,
 			  srb->status, srb->flags, srb->bus, srb->target, srb->lun);
 		srb->scsi_context = NULL;
-		scp->SCp.ptr = NULL;
+		rc_cmd_priv(scp)->srb = NULL;
 	} else {
 		rc_printk(RC_WARN, "rc_eh_abort_cmd: srb already completed\n");
 		// most likely here because we already processed srb
@@ -2004,7 +2002,7 @@ rc_info (struct Scsi_Host *host_ptr)
  */
 int
 rc_bios_params (struct scsi_device *sdev,
-		struct block_device *bdev,
+		struct gendisk *disk,
 		sector_t capacity,
 		int geom[])
 {
@@ -2044,7 +2042,7 @@ rc_bios_params (struct scsi_device *sdev,
  *  A queue depth of one automatically disables tagged queueing.
  */
 static int
-rc_slave_cfg(struct scsi_device *sdev)
+rc_slave_cfg(struct scsi_device *sdev, struct queue_limits *lim)
 {
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
 	if (sdev->tagged_supported)
@@ -2489,7 +2487,7 @@ rc_timeout_done(struct timer_list *t)
 	state = (rc_softstate_t *)data;
 	init_timer(&state->rc_timeout);
 #else
-	state = from_timer(state, t, rc_timeout);
+	state = timer_container_of(state, t, rc_timeout);
 	timer_setup(&state->rc_timeout, rc_timeout_done, 0);
 #endif
 	up(&state->rc_timeout_sema);
@@ -2732,28 +2730,6 @@ static struct ctl_table rcraid_table[] = {
 	  .mode		= 0644,
 	  .proc_handler	= &proc_dointvec
 	},
-	{ }
-};
-
-static struct ctl_table rcraid_dir_table[] = {
-	{ .procname	= "rcraid",
-	  .mode		= 0555,
-	  .child	= rcraid_table },
-	{ }
-};
-
-static struct ctl_table rcraid_scsi_dir_table[] = {
-	{ .procname	= "scsi",
-	  .mode		= 0555,
-	  .child	= rcraid_dir_table },
-	{ }
-};
-
-static struct ctl_table rcraid_root_table[] = {
-	{ .procname	= "dev",
-	  .mode		= 0555,
-	  .child	= rcraid_scsi_dir_table },
-	{ }
 };
 
 static struct ctl_table_header *rcraid_sysctl_hdr;
@@ -2776,14 +2752,7 @@ static int __init rcraid_init(void)
 	if (err != 0)
 		return err;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,21)
-	rcraid_sysctl_hdr = register_sysctl_table(rcraid_root_table);
-#else
-	/*
-	 * "Insert at head" doesn't matter - set second parameter to 0
-	 */
-	rcraid_sysctl_hdr = register_sysctl_table(rcraid_root_table, 0);
-#endif
+	rcraid_sysctl_hdr = register_sysctl("dev/scsi/rcraid", rcraid_table);
 	if (rcraid_sysctl_hdr == NULL)
 		return -ENOMEM;
 

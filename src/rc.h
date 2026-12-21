@@ -97,6 +97,16 @@ typedef struct scsi_host_template Scsi_Host_Template;
 #include "rc_msg_platform.h"
 #include "rc_adapter.h"
 
+/* SCSI allocates this area for each command via host_template.cmd_size. */
+struct rc_cmd_priv {
+	rc_srb_t *srb;
+};
+
+static inline struct rc_cmd_priv *rc_cmd_priv(struct scsi_cmnd *cmd)
+{
+	return scsi_cmd_priv(cmd);
+}
+
 typedef enum
 {
 	RC_PANIC = 0,
