@@ -17,6 +17,13 @@ cd distro
 # Avoid the random GNU redirector. Keep all source digests unchanged.
 find packages -name package.mk -print0 | xargs -0 sed -i -E 's#https://ftpmirror[.]gnu[.]org/(gnu/)?#https://ftp.gnu.org/gnu/#g'
 if [[ "$EXPECTED_RELEASE" == 7.4.0-rc4 ]]; then bash "$base/ci/kernel-source.sh"; fi
+# Meson rejects the runner's fallback OpenSSL dependency in kmod's .pc file.
+# Only host depmod is needed here. Keep target kmod and kernel signing intact.
+if [[ "$EXPECTED_RELEASE" == 7.4.0-rc7 ]]; then
+  kmod=packages/sysutils/kmod/package.mk
+  sed -i '/^PKG_MESON_OPTS_HOST=/s/PKG_MESON_OPTS_COMMON}/PKG_MESON_OPTS_COMMON\/\/-Dopenssl=enabled\/-Dopenssl=disabled}/' "$kmod"
+  grep -q '^PKG_MESON_OPTS_HOST=.*-Dopenssl=disabled' "$kmod"
+fi
 recipe=packages/linux/package.mk
 test "$(grep -c '^  DTC_FLAGS=-@ kernel_make .* modules$' "$recipe")" = 1
 sed -i '/^  DTC_FLAGS=-@ kernel_make .* modules$/a\  . "$ROOT/../module.sh"' "$recipe"
