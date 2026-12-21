@@ -7,49 +7,95 @@ permissions:
   contents: read
 jobs:
   build:
-    name: ${{ matrix.name }} / ${{ matrix.name == 'Hades' && '7.4.0-rc7' || '7.4.0-rc4' }}
+    name: Hades / 7.4.0-rc7
     runs-on: ubuntu-24.04
     timeout-minutes: 355
-    strategy:
-      fail-fast: false
-      matrix:
-        name: ${{ fromJSON(github.event_name == 'push' && contains(github.event.head_commit.message, '[Hades only]') && '["Hades"]' || github.event_name == 'push' && contains(github.event.head_commit.message, '[CB1 only]') && '["CB1"]' || '["Hades","CB1"]') }}
     env:
-      EXPECTED_RELEASE: ${{ matrix.name == 'Hades' && '7.4.0-rc7' || '7.4.0-rc4' }}
-      DIST_COMMIT: ${{ matrix.name == 'Hades' && '221ceeda886afcf69747b9f8226c9f792a3f68d2' || 'eaa879da1b6609df2e03e460f6672f16a9026553' }}
+      EXPECTED_RELEASE: 7.4.0-rc7
+      DIST_COMMIT: 221ceeda886afcf69747b9f8226c9f792a3f68d2
+      PROJECT: Generic
+      DEVICE: Generic
+      ARCH: x86_64
+      CCACHE_DIR: ${{ github.workspace }}/work/ccache
+      LOCAL_CCACHE_DIR: ${{ github.workspace }}/work/ccache-local
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          repository: ${{ matrix.name == 'Hades' && 'hadesdevls/LibreELEC-Hades' || 'CroqueMr/libreelec-CB1' }}
-          ref: ${{ matrix.name == 'Hades' && '221ceeda886afcf69747b9f8226c9f792a3f68d2' || 'eaa879da1b6609df2e03e460f6672f16a9026553' }}
+          repository: hadesdevls/LibreELEC-Hades
+          ref: ${{ env.DIST_COMMIT }}
           path: work/distro
           persist-credentials: false
       - name: Prepare disposable runner
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 bc patchutils gawk gperf lzop xfonts-utils xsltproc libncurses-dev libjson-perl libxml-parser-perl libparse-yapp-perl rdfind upx-ucl rpm2cpio cpio kmod flex bison libelf-dev libssl-dev zstd
+          sudo apt-get -o Acquire::Retries=4 update
+          sudo apt-get -o Acquire::Retries=4 install -y --no-install-recommends gcc-14 g++-14 bc patchutils gawk gperf lzop xfonts-utils xsltproc libncurses-dev libjson-perl libxml-parser-perl libparse-yapp-perl rdfind upx-ucl rpm2cpio cpio kmod flex bison libelf-dev libssl-dev zstd ccache
           sudo locale-gen en_US.UTF-8
           sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100
           sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100
           df -h .
+      - uses: actions/cache/restore@v4
+        id: sources
+        with:
+          path: work/downloads
+          key: src-v1-${{ env.DIST_COMMIT }}-${{ hashFiles('ci/preflight.py') }}
+          restore-keys: |
+            src-v1-${{ env.DIST_COMMIT }}-
+      - name: Verify all Hades sources and AMD RPM before compiling
+        working-directory: work/distro
+        run: |
+          test "$(git rev-parse HEAD)" = "$DIST_COMMIT"
+          python3 ../../ci/preflight.py
+      - uses: actions/cache/save@v4
+        if: steps.sources.outputs.cache-hit != 'true'
+        with:
+          path: work/downloads
+          key: ${{ steps.sources.outputs.cache-primary-key }}
+      - uses: actions/cache/restore@v4
+        id: tools
+        with:
+          path: work/distro/build.LibreELEC-Generic.x86_64-13.0-devel
+          key: tools-ubuntu24-gcc14-v1-${{ env.DIST_COMMIT }}-${{ hashFiles('ci/build.sh', 'ci/preflight.py') }}
+      - uses: actions/cache/restore@v4
+        id: compiler
+        with:
+          path: |
+            work/ccache
+            work/ccache-local
+          key: objects-v1-${{ env.DIST_COMMIT }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: objects-v1-${{ env.DIST_COMMIT }}-
+      - name: Prepare AMD sources and build or reuse Hades toolchain
+        run: bash ci/build.sh "$PWD/work" prepare
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: work/distro/build.LibreELEC-Generic.x86_64-13.0-devel
+          key: ${{ steps.tools.outputs.cache-primary-key }}
       - name: Build distribution kernel, modules and rcraid
         run: |
           (while sleep 90; do tail -3 work/build.log || true; df -h .; done) &
           monitor=$!
           trap 'kill "$monitor" || true' EXIT
           bash ci/build.sh "$PWD/work"
+      - uses: actions/cache/save@v4
+        if: always() && !cancelled() && steps.compiler.outcome == 'success'
+        with:
+          path: |
+            work/ccache
+            work/ccache-local
+          key: ${{ steps.compiler.outputs.cache-primary-key }}
       - name: Collect diagnostic tail
         if: always()
         run: |
           mkdir -p work/report
+          if test -f work/toolchain.log; then tail -150 work/toolchain.log > work/report/toolchain-tail.log; fi
           if test -f work/build.log; then tail -1500 work/build.log > work/report/build-tail.log; fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: rcraid-${{ matrix.name }}-report
+          name: rcraid-Hades-report
           path: work/report/
           retention-days: 14
