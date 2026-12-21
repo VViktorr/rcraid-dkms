@@ -14,6 +14,8 @@ rpm2cpio "$rpm" | (cd rpm && cpio -id --no-absolute-filenames './usr/src/rcraid-
 PREPARE_ONLY=1 sh "$base/build-9.3.3.sh" rpm/usr/src/rcraid-9.3.3/src distro external
 cp "$base/ci/module.sh" module.sh
 cd distro
+# Avoid the random GNU redirector. Keep all source digests unchanged.
+find packages -name package.mk -print0 | xargs -0 sed -i -E 's#https://ftpmirror[.]gnu[.]org/(gnu/)?#https://ftp.gnu.org/gnu/#g'
 recipe=packages/linux/package.mk
 test "$(grep -c '^  DTC_FLAGS=-@ kernel_make .* modules$' "$recipe")" = 1
 sed -i '/^  DTC_FLAGS=-@ kernel_make .* modules$/a\  . "$ROOT/../module.sh"' "$recipe"

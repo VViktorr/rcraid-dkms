@@ -7,32 +7,24 @@ permissions:
   contents: read
 jobs:
   build:
-    name: ${{ matrix.name }} / ${{ matrix.release }}
+    name: ${{ matrix.name }} / ${{ matrix.name == 'Hades' && '7.4.0-rc7' || '7.4.0-rc4' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Hades
-            repo: hadesdevls/LibreELEC-Hades
-            commit: 221ceeda886afcf69747b9f8226c9f792a3f68d2
-            release: 7.4.0-rc7
-          - name: CB1
-            repo: CroqueMr/libreelec-CB1
-            commit: eaa879da1b6609df2e03e460f6672f16a9026553
-            release: 7.4.0-rc4
+        name: ${{ fromJSON(github.event_name == 'push' && contains(github.event.head_commit.message, '[Hades only]') && '["Hades"]' || github.event_name == 'push' && contains(github.event.head_commit.message, '[CB1 only]') && '["CB1"]' || '["Hades","CB1"]') }}
     env:
-      EXPECTED_RELEASE: ${{ matrix.release }}
-      DIST_COMMIT: ${{ matrix.commit }}
+      EXPECTED_RELEASE: ${{ matrix.name == 'Hades' && '7.4.0-rc7' || '7.4.0-rc4' }}
+      DIST_COMMIT: ${{ matrix.name == 'Hades' && '221ceeda886afcf69747b9f8226c9f792a3f68d2' || 'eaa879da1b6609df2e03e460f6672f16a9026553' }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          repository: ${{ matrix.repo }}
-          ref: ${{ matrix.commit }}
+          repository: ${{ matrix.name == 'Hades' && 'hadesdevls/LibreELEC-Hades' || 'CroqueMr/libreelec-CB1' }}
+          ref: ${{ matrix.name == 'Hades' && '221ceeda886afcf69747b9f8226c9f792a3f68d2' || 'eaa879da1b6609df2e03e460f6672f16a9026553' }}
           path: work/distro
           persist-credentials: false
       - name: Prepare disposable runner
