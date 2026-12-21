@@ -44,13 +44,21 @@ jobs:
           key: src-v1-${{ env.DIST_COMMIT }}-${{ hashFiles('ci/preflight.py') }}
           restore-keys: |
             src-v1-${{ env.DIST_COMMIT }}-
+            partial-v1-${{ env.DIST_COMMIT }}-
       - name: Verify all Hades sources and AMD RPM before compiling
+        id: verify
         working-directory: work/distro
         run: |
           test "$(git rev-parse HEAD)" = "$DIST_COMMIT"
+          trap 'rm -f ../downloads/*.part' EXIT
           python3 ../../ci/preflight.py
       - uses: actions/cache/save@v4
-        if: steps.sources.outputs.cache-hit != 'true'
+        if: failure() && !cancelled() && steps.verify.outcome == 'failure'
+        with:
+          path: work/downloads
+          key: partial-v1-${{ env.DIST_COMMIT }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/cache/save@v4
+        if: steps.verify.outcome == 'success' && steps.sources.outputs.cache-hit != 'true'
         with:
           path: work/downloads
           key: ${{ steps.sources.outputs.cache-primary-key }}

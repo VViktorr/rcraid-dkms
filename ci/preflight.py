@@ -101,8 +101,15 @@ def obtain(item):
     target = Path("sources") / name / f if recipe else Path("..") / f
     target.parent.mkdir(parents=True, exist_ok=True)
     target.unlink(missing_ok=True)
-    source = "cache"
-    if not cached.is_file() or digest(cached) != sha:
+    if name == "configtools":
+        bundled = Path(__file__).resolve().parent / "vendor" / f
+        if digest(bundled) != sha:
+            raise ValueError("Bundled configtools SHA-256 mismatch")
+        os.link(bundled, target)
+        source = "repository:ci/vendor/" + f
+    else:
+        source = "cache"
+    if not target.exists() and (not cached.is_file() or digest(cached) != sha):
         cached.unlink(missing_ok=True)
         tmp = CACHE / (sha + ".part")
         for remote in dict.fromkeys(mirrors(name, url, f)):
