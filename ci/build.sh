@@ -16,6 +16,7 @@ cp "$base/ci/module.sh" module.sh
 cd distro
 # Avoid the random GNU redirector. Keep all source digests unchanged.
 find packages -name package.mk -print0 | xargs -0 sed -i -E 's#https://ftpmirror[.]gnu[.]org/(gnu/)?#https://ftp.gnu.org/gnu/#g'
+if [[ "$EXPECTED_RELEASE" == 7.4.0-rc4 ]]; then bash "$base/ci/kernel-source.sh"; fi
 recipe=packages/linux/package.mk
 test "$(grep -c '^  DTC_FLAGS=-@ kernel_make .* modules$' "$recipe")" = 1
 sed -i '/^  DTC_FLAGS=-@ kernel_make .* modules$/a\  . "$ROOT/../module.sh"' "$recipe"
