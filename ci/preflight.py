@@ -101,10 +101,10 @@ def obtain(item):
     target = Path("sources") / name / f if recipe else Path("..") / f
     target.parent.mkdir(parents=True, exist_ok=True)
     target.unlink(missing_ok=True)
-    if name == "configtools":
+    if name in {"configtools", "libpciaccess", "util-macros"}:
         bundled = Path(__file__).resolve().parent / "vendor" / f
         if digest(bundled) != sha:
-            raise ValueError("Bundled configtools SHA-256 mismatch")
+            raise ValueError(f"Bundled {name} SHA-256 mismatch")
         os.link(bundled, target)
         source = "repository:ci/vendor/" + f
     else:
