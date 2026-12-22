@@ -88,6 +88,25 @@ jobs:
           monitor=$!
           trap 'kill "$monitor" || true' EXIT
           bash ci/build.sh "$PWD/work"
+      - name: Verify and stage signed Hades module
+        run: |
+          set -euo pipefail
+          sha256sum -c work/report/module.sha256
+          test -s work/external/rcraid.ko
+          test -n "$(/usr/sbin/modinfo -F signer work/external/rcraid.ko)"
+          mkdir -p work/signed
+          install -m 0644 work/external/rcraid.ko work/signed/rcraid.ko
+          cmp work/external/rcraid.ko work/signed/rcraid.ko
+          cp work/report/{modinfo,release}.txt work/signed/
+          cd work/signed
+          sha256sum rcraid.ko > rcraid.ko.sha256
+          sha256sum -c rcraid.ko.sha256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rcraid-Hades-7.4.0-rc7-signed
+          path: work/signed/
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/cache/save@v4
         if: always() && !cancelled() && steps.compiler.outcome == 'success'
         with:
